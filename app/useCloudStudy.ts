@@ -303,7 +303,6 @@ export function useCloudStudy() {
     setSyncMessage("");
     const localProgress = readLocalProgress();
     const localFavorites = readLocalFavorites();
-    const pendingStates = readPendingStates();
 
     try {
       const payload = await fetchStudyData();
@@ -344,6 +343,7 @@ export function useCloudStudy() {
         localStorage.setItem(MIGRATED_KEY, "true");
       }
 
+      const pendingStates = readPendingStates();
       const withPending = applyPendingStates(
         nextProgress,
         nextFavorites,
@@ -361,7 +361,9 @@ export function useCloudStudy() {
 
       const pendingEntries = Object.entries(pendingStates);
       if (pendingEntries.length === 0) {
-        setSyncStatus("synced");
+        setSyncStatus(
+          activeRequestsRef.current > 0 ? "saving" : "synced",
+        );
       } else {
         await Promise.allSettled(
           pendingEntries.map(([resourceId, patch]) =>
@@ -370,15 +372,20 @@ export function useCloudStudy() {
         );
       }
     } catch (error) {
+      const latestLocal = applyPendingStates(
+        readLocalProgress(),
+        readLocalFavorites(),
+        readPendingStates(),
+      );
       if (error instanceof Error && error.message === "signed-out") {
         setSyncStatus("signed-out");
-        setProgress(localProgress);
-        setFavorites(localFavorites);
+        setProgress(latestLocal.progress);
+        setFavorites(latestLocal.favorites);
       } else {
         setSyncStatus("error");
         setSyncMessage("クラウド同期に接続できませんでした。");
-        setProgress(localProgress);
-        setFavorites(localFavorites);
+        setProgress(latestLocal.progress);
+        setFavorites(latestLocal.favorites);
       }
     }
   }, [postAction, queueStatePatch]);
