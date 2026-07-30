@@ -114,27 +114,34 @@ export async function POST(request: Request) {
   }
 
   const action = text(payload.action, 40);
-  const db = await getD1();
 
   try {
+    const db = await getD1();
+
     if (action === "upsert-state") {
       const id = resourceId(payload.resourceId);
       if (!id) return badRequest("resourceIdが不正です。");
+      const hasProgress = Object.hasOwn(payload, "progress");
+      const hasFavorite = Object.hasOwn(payload, "favorite");
+      if (!hasProgress && !hasFavorite) {
+        return badRequest("更新する学習状態が必要です。");
+      }
       const progress =
-        typeof payload.progress === "string" &&
-        PROGRESS_STATES.has(payload.progress)
+        payload.progress === null
+          ? null
+          : typeof payload.progress === "string" &&
+              PROGRESS_STATES.has(payload.progress)
           ? payload.progress
-          : null;
+          : undefined;
+      if (hasProgress && progress === undefined) {
+        return badRequest("進捗の状態が不正です。");
+      }
+      if (hasFavorite && typeof payload.favorite !== "boolean") {
+        return badRequest("お気に入りの状態が不正です。");
+      }
       const favorite = payload.favorite === true ? 1 : 0;
 
-      if (!progress && favorite === 0) {
-        await db
-          .prepare(
-            "DELETE FROM study_states WHERE owner_email = ? AND resource_id = ?",
-          )
-          .bind(owner, id)
-          .run();
-      } else {
+      if (hasProgress && hasFavorite) {
         await db
           .prepare(
             `INSERT INTO study_states
@@ -147,7 +154,40 @@ export async function POST(request: Request) {
           )
           .bind(owner, id, progress, favorite)
           .run();
+      } else if (hasProgress) {
+        await db
+          .prepare(
+            `INSERT INTO study_states
+               (owner_email, resource_id, progress, favorite, updated_at)
+             VALUES (?, ?, ?, 0, CURRENT_TIMESTAMP)
+             ON CONFLICT(owner_email, resource_id) DO UPDATE SET
+               progress = excluded.progress,
+               updated_at = CURRENT_TIMESTAMP`,
+          )
+          .bind(owner, id, progress)
+          .run();
+      } else {
+        await db
+          .prepare(
+            `INSERT INTO study_states
+               (owner_email, resource_id, progress, favorite, updated_at)
+             VALUES (?, ?, NULL, ?, CURRENT_TIMESTAMP)
+             ON CONFLICT(owner_email, resource_id) DO UPDATE SET
+               favorite = excluded.favorite,
+               updated_at = CURRENT_TIMESTAMP`,
+          )
+          .bind(owner, id, favorite)
+          .run();
       }
+
+      await db
+        .prepare(
+          `DELETE FROM study_states
+           WHERE owner_email = ? AND resource_id = ?
+             AND progress IS NULL AND favorite = 0`,
+        )
+        .bind(owner, id)
+        .run();
       return Response.json({ ok: true });
     }
 

@@ -95,13 +95,15 @@ test("protects cloud study data behind ChatGPT identity", async () => {
 });
 
 test("ships D1 migrations for synchronized study data", async () => {
-  const [hosting, migration, client] = await Promise.all([
+  const [hosting, migration, client, api, syncClient] = await Promise.all([
     readFile(new URL("../.openai/hosting.json", import.meta.url), "utf8"),
     readFile(
       new URL("../drizzle/0000_colossal_nomad.sql", import.meta.url),
       "utf8",
     ),
     readFile(new URL("../app/LibraryApp.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/api/study/route.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/useCloudStudy.ts", import.meta.url), "utf8"),
   ]);
   assert.equal(JSON.parse(hosting).d1, "DB");
   assert.match(migration, /CREATE TABLE `study_states`/);
@@ -109,6 +111,14 @@ test("ships D1 migrations for synchronized study data", async () => {
   assert.match(migration, /CREATE TABLE `ai_questions`/);
   assert.match(client, /メモを残す/);
   assert.match(client, /AIに聞くリストへ追加/);
+  assert.match(api, /WHERE owner_email = \?/);
+  assert.match(api, /else if \(hasProgress\)/);
+  assert.match(api, /favorite = excluded\.favorite/);
+  assert.match(api, /progress = excluded\.progress/);
+  assert.match(syncClient, /PENDING_STATES_KEY/);
+  assert.match(syncClient, /queueStatePatch\(resourceId, \{ progress: state \}\)/);
+  assert.match(syncClient, /queueStatePatch\(resourceId, \{ favorite \}\)/);
+  assert.match(syncClient, /Promise\.allSettled/);
 });
 
 test("sanitizer blocks executable markup and unsafe URL schemes", () => {

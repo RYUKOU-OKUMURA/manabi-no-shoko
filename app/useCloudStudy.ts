@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 export type ProgressState = "reading" | "done";
 export type SyncStatus =
@@ -44,9 +44,17 @@ type StudyPayload = {
   questions: AiQuestion[];
 };
 
+type PendingStatePatch = {
+  progress?: ProgressState | null;
+  favorite?: boolean;
+};
+
+type PendingStateMap = Record<string, PendingStatePatch>;
+
 const MIGRATED_KEY = "learning-library-cloud-migrated-v1";
 const PROGRESS_KEY = "learning-library-progress";
 const FAVORITES_KEY = "learning-library-favorites";
+const PENDING_STATES_KEY = "learning-library-pending-states-v1";
 
 function readLocalProgress(): Record<string, ProgressState> {
   try {
@@ -78,6 +86,71 @@ function readLocalFavorites(): string[] {
   }
 }
 
+function readPendingStates(): PendingStateMap {
+  try {
+    const raw = localStorage.getItem(PENDING_STATES_KEY);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+
+    const pending: PendingStateMap = {};
+    for (const [resourceId, value] of Object.entries(parsed)) {
+      if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+      const candidate = value as Record<string, unknown>;
+      const patch: PendingStatePatch = {};
+      if (
+        candidate.progress === null ||
+        candidate.progress === "reading" ||
+        candidate.progress === "done"
+      ) {
+        patch.progress = candidate.progress;
+      }
+      if (typeof candidate.favorite === "boolean") {
+        patch.favorite = candidate.favorite;
+      }
+      if (Object.keys(patch).length > 0) pending[resourceId] = patch;
+    }
+    return pending;
+  } catch {
+    return {};
+  }
+}
+
+function writePendingStates(pending: PendingStateMap) {
+  if (Object.keys(pending).length === 0) {
+    localStorage.removeItem(PENDING_STATES_KEY);
+  } else {
+    localStorage.setItem(PENDING_STATES_KEY, JSON.stringify(pending));
+  }
+}
+
+function storePendingPatch(resourceId: string, patch: PendingStatePatch) {
+  const pending = readPendingStates();
+  pending[resourceId] = { ...pending[resourceId], ...patch };
+  writePendingStates(pending);
+}
+
+function clearDeliveredPatch(resourceId: string, delivered: PendingStatePatch) {
+  const pending = readPendingStates();
+  const current = pending[resourceId];
+  if (!current) return;
+
+  if (
+    Object.hasOwn(delivered, "progress") &&
+    current.progress === delivered.progress
+  ) {
+    delete current.progress;
+  }
+  if (
+    Object.hasOwn(delivered, "favorite") &&
+    current.favorite === delivered.favorite
+  ) {
+    delete current.favorite;
+  }
+  if (Object.keys(current).length === 0) delete pending[resourceId];
+  writePendingStates(pending);
+}
+
 function parseCloudStates(states: StudyStateRow[]) {
   const progress: Record<string, ProgressState> = {};
   const favorites: string[] = [];
@@ -90,6 +163,24 @@ function parseCloudStates(states: StudyStateRow[]) {
     }
   }
   return { progress, favorites };
+}
+
+function applyPendingStates(
+  progress: Record<string, ProgressState>,
+  favorites: string[],
+  pending: PendingStateMap,
+) {
+  const nextProgress = { ...progress };
+  const nextFavorites = new Set(favorites);
+  for (const [resourceId, patch] of Object.entries(pending)) {
+    if (Object.hasOwn(patch, "progress")) {
+      if (patch.progress) nextProgress[resourceId] = patch.progress;
+      else delete nextProgress[resourceId];
+    }
+    if (patch.favorite === true) nextFavorites.add(resourceId);
+    if (patch.favorite === false) nextFavorites.delete(resourceId);
+  }
+  return { progress: nextProgress, favorites: [...nextFavorites] };
 }
 
 async function fetchStudyData(): Promise<StudyPayload> {
@@ -108,37 +199,111 @@ export function useCloudStudy() {
   const [questions, setQuestions] = useState<AiQuestion[]>([]);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>("loading");
   const [syncMessage, setSyncMessage] = useState("");
+  const activeRequestsRef = useRef(0);
+  const requestFailedRef = useRef(false);
+  const stateMutationChainsRef = useRef(new Map<string, Promise<void>>());
 
   const postAction = useCallback(async (payload: Record<string, unknown>) => {
+    if (activeRequestsRef.current === 0) requestFailedRef.current = false;
+    activeRequestsRef.current += 1;
     setSyncStatus("saving");
-    const response = await fetch("/api/study", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    if (response.status === 401) {
-      setSyncStatus("signed-out");
-      throw new Error("signed-out");
-    }
-    const result = (await response.json()) as {
-      error?: string;
-      id?: string;
-    };
-    if (!response.ok) {
+    try {
+      const response = await fetch("/api/study", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const raw = await response.text();
+      let result: { error?: string; id?: string } = {};
+      try {
+        result = raw ? (JSON.parse(raw) as typeof result) : {};
+      } catch {
+        result = {};
+      }
+      if (response.status === 401) {
+        requestFailedRef.current = true;
+        setSyncStatus("signed-out");
+        throw new Error("signed-out");
+      }
+      if (!response.ok) {
+        requestFailedRef.current = true;
+        setSyncStatus("error");
+        setSyncMessage(result.error ?? "同期に失敗しました。");
+        throw new Error(result.error ?? "sync-failed");
+      }
+      return result;
+    } catch (error) {
+      requestFailedRef.current = true;
+      if (error instanceof Error && error.message === "signed-out") throw error;
       setSyncStatus("error");
-      setSyncMessage(result.error ?? "同期に失敗しました。");
-      throw new Error(result.error ?? "sync-failed");
+      setSyncMessage(
+        error instanceof Error && error.message !== "sync-failed"
+          ? error.message
+          : "同期に失敗しました。もう一度お試しください。",
+      );
+      throw error;
+    } finally {
+      activeRequestsRef.current = Math.max(0, activeRequestsRef.current - 1);
+      if (
+        activeRequestsRef.current === 0 &&
+        !requestFailedRef.current &&
+        payload.action !== "upsert-state"
+      ) {
+        if (Object.keys(readPendingStates()).length === 0) {
+          setSyncStatus("synced");
+          setSyncMessage("");
+        } else {
+          setSyncStatus("error");
+          setSyncMessage("まだ同期できていない学習状態があります。");
+        }
+      }
     }
-    setSyncStatus("synced");
-    setSyncMessage("");
-    return result;
   }, []);
+
+  const queueStatePatch = useCallback(
+    (resourceId: string, patch: PendingStatePatch) => {
+      storePendingPatch(resourceId, patch);
+      const previous =
+        stateMutationChainsRef.current.get(resourceId) ?? Promise.resolve();
+      const next = previous
+        .catch(() => undefined)
+        .then(async () => {
+          await postAction({
+            action: "upsert-state",
+            resourceId,
+            ...patch,
+          });
+          clearDeliveredPatch(resourceId, patch);
+          if (
+            activeRequestsRef.current === 0 &&
+            !requestFailedRef.current
+          ) {
+            if (Object.keys(readPendingStates()).length === 0) {
+              setSyncStatus("synced");
+              setSyncMessage("");
+            } else {
+              setSyncStatus("error");
+              setSyncMessage("まだ同期できていない学習状態があります。");
+            }
+          }
+        })
+        .finally(() => {
+          if (stateMutationChainsRef.current.get(resourceId) === next) {
+            stateMutationChainsRef.current.delete(resourceId);
+          }
+        });
+      stateMutationChainsRef.current.set(resourceId, next);
+      return next;
+    },
+    [postAction],
+  );
 
   const loadCloudData = useCallback(async () => {
     setSyncStatus("loading");
     setSyncMessage("");
     const localProgress = readLocalProgress();
     const localFavorites = readLocalFavorites();
+    const pendingStates = readPendingStates();
 
     try {
       const payload = await fetchStudyData();
@@ -179,13 +344,31 @@ export function useCloudStudy() {
         localStorage.setItem(MIGRATED_KEY, "true");
       }
 
-      setProgress(nextProgress);
-      setFavorites(nextFavorites);
+      const withPending = applyPendingStates(
+        nextProgress,
+        nextFavorites,
+        pendingStates,
+      );
+      setProgress(withPending.progress);
+      setFavorites(withPending.favorites);
       setNotes(payload.notes);
       setQuestions(payload.questions);
-      localStorage.setItem(PROGRESS_KEY, JSON.stringify(nextProgress));
-      localStorage.setItem(FAVORITES_KEY, JSON.stringify(nextFavorites));
-      setSyncStatus("synced");
+      localStorage.setItem(PROGRESS_KEY, JSON.stringify(withPending.progress));
+      localStorage.setItem(
+        FAVORITES_KEY,
+        JSON.stringify(withPending.favorites),
+      );
+
+      const pendingEntries = Object.entries(pendingStates);
+      if (pendingEntries.length === 0) {
+        setSyncStatus("synced");
+      } else {
+        await Promise.allSettled(
+          pendingEntries.map(([resourceId, patch]) =>
+            queueStatePatch(resourceId, patch),
+          ),
+        );
+      }
     } catch (error) {
       if (error instanceof Error && error.message === "signed-out") {
         setSyncStatus("signed-out");
@@ -198,24 +381,11 @@ export function useCloudStudy() {
         setFavorites(localFavorites);
       }
     }
-  }, [postAction]);
+  }, [postAction, queueStatePatch]);
 
   useEffect(() => {
     queueMicrotask(() => void loadCloudData());
   }, [loadCloudData]);
-
-  const saveState = async (
-    resourceId: string,
-    nextProgress: ProgressState | null,
-    favorite: boolean,
-  ) => {
-    await postAction({
-      action: "upsert-state",
-      resourceId,
-      progress: nextProgress,
-      favorite,
-    });
-  };
 
   const setProgressState = (
     resourceId: string,
@@ -224,9 +394,7 @@ export function useCloudStudy() {
     const next = { ...progress, [resourceId]: state };
     setProgress(next);
     localStorage.setItem(PROGRESS_KEY, JSON.stringify(next));
-    void saveState(resourceId, state, favorites.includes(resourceId)).catch(
-      () => undefined,
-    );
+    void queueStatePatch(resourceId, { progress: state }).catch(() => undefined);
   };
 
   const toggleFavorite = (resourceId: string) => {
@@ -236,9 +404,7 @@ export function useCloudStudy() {
       : favorites.filter((id) => id !== resourceId);
     setFavorites(next);
     localStorage.setItem(FAVORITES_KEY, JSON.stringify(next));
-    void saveState(resourceId, progress[resourceId] ?? null, favorite).catch(
-      () => undefined,
-    );
+    void queueStatePatch(resourceId, { favorite }).catch(() => undefined);
   };
 
   const createNote = async (input: {
