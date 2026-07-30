@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 type ProgressState = "reading" | "done";
+type LoadState = "loading" | "ready" | "error";
 
 type ExternalResource = {
   id: string;
@@ -80,40 +81,138 @@ const seriesCards = [
   },
 ];
 
-function readStored<T>(key: string, fallback: T): T {
+function readStoredProgress(): Record<string, ProgressState> {
   try {
-    const value = localStorage.getItem(key);
-    return value ? (JSON.parse(value) as T) : fallback;
+    const value = localStorage.getItem("learning-library-progress");
+    if (!value) return {};
+    const parsed: unknown = JSON.parse(value);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    return Object.fromEntries(
+      Object.entries(parsed).filter(
+        (entry): entry is [string, ProgressState] =>
+          entry[1] === "reading" || entry[1] === "done",
+      ),
+    );
   } catch {
-    return fallback;
+    return {};
   }
+}
+
+function readStoredFavorites(): string[] {
+  try {
+    const value = localStorage.getItem("learning-library-favorites");
+    if (!value) return [];
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed)
+      ? [...new Set(parsed.filter((item): item is string => typeof item === "string"))]
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+async function requestLibraryData(): Promise<LibraryData> {
+  const response = await fetch("/library-data.json");
+  if (!response.ok) throw new Error(`Library data returned ${response.status}`);
+  const payload: unknown = await response.json();
+  if (
+    !payload ||
+    typeof payload !== "object" ||
+    !("books" in payload) ||
+    !Array.isArray(payload.books) ||
+    !("essays" in payload) ||
+    !Array.isArray(payload.essays) ||
+    !("stats" in payload) ||
+    !payload.stats ||
+    typeof payload.stats !== "object"
+  ) {
+    throw new Error("Library data is malformed");
+  }
+  return payload as LibraryData;
 }
 
 export function LibraryApp() {
   const [data, setData] = useState<LibraryData | null>(null);
+  const [loadState, setLoadState] = useState<LoadState>("loading");
   const [query, setQuery] = useState("");
   const [activeFilter, setActiveFilter] = useState("all");
   const [selectedEssay, setSelectedEssay] = useState<Essay | null>(null);
   const [progress, setProgress] = useState<Record<string, ProgressState>>({});
   const [favorites, setFavorites] = useState<string[]>([]);
   const [visibleCount, setVisibleCount] = useState(48);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const readerRef = useRef<HTMLDivElement>(null);
+  const readerCloseRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
-    setProgress(readStored("learning-library-progress", {}));
-    setFavorites(readStored("learning-library-favorites", []));
-    fetch("/library-data.json")
-      .then((response) => response.json())
-      .then((payload: LibraryData) => setData(payload))
-      .catch(() => setData(null));
-  }, []);
-
-  useEffect(() => {
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setSelectedEssay(null);
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      setProgress(readStoredProgress());
+      setFavorites(readStoredFavorites());
+    });
+    void requestLibraryData()
+      .then((payload) => {
+        if (cancelled) return;
+        setData(payload);
+        setLoadState("ready");
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setLoadState("error");
+      });
+    return () => {
+      cancelled = true;
     };
-    window.addEventListener("keydown", closeOnEscape);
-    return () => window.removeEventListener("keydown", closeOnEscape);
   }, []);
+
+  useEffect(() => {
+    const handleGlobalKeys = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setSelectedEssay(null);
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        searchInputRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", handleGlobalKeys);
+    return () => window.removeEventListener("keydown", handleGlobalKeys);
+  }, []);
+
+  useEffect(() => {
+    if (!selectedEssay) return;
+    const previousFocus = document.activeElement as HTMLElement | null;
+    const previousOverflow = document.body.style.overflow;
+    const readerNode = readerRef.current;
+    document.body.style.overflow = "hidden";
+    const focusFrame = requestAnimationFrame(() => readerCloseRef.current?.focus());
+
+    const trapFocus = (event: KeyboardEvent) => {
+      if (event.key !== "Tab" || !readerNode) return;
+      const focusable = [
+        ...readerNode.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), a[href], input:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ];
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    readerNode?.addEventListener("keydown", trapFocus);
+
+    return () => {
+      cancelAnimationFrame(focusFrame);
+      readerNode?.removeEventListener("keydown", trapFocus);
+      document.body.style.overflow = previousOverflow;
+      previousFocus?.focus();
+    };
+  }, [selectedEssay]);
 
   const allItems = useMemo(
     () => (data ? [...data.essays, ...data.books] : []),
@@ -174,6 +273,24 @@ export function LibraryApp() {
     });
   };
 
+  const retryLoad = async () => {
+    setLoadState("loading");
+    try {
+      const payload = await requestLibraryData();
+      setData(payload);
+      setLoadState("ready");
+    } catch {
+      setLoadState("error");
+    }
+  };
+
+  const selectedSeries = selectedEssay
+    ? data?.essays.filter((essay) => essay.seriesId === selectedEssay.seriesId) ?? []
+    : [];
+  const selectedIndex = selectedEssay
+    ? selectedSeries.findIndex((essay) => essay.id === selectedEssay.id)
+    : -1;
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -227,6 +344,7 @@ export function LibraryApp() {
                 setVisibleCount(48);
               }}
               placeholder="タイトル・著者・本文から検索..."
+              ref={searchInputRef}
               value={query}
             />
             <kbd>⌘ K</kbd>
@@ -338,7 +456,15 @@ export function LibraryApp() {
             </a>
           </div>
 
-          {!data ? (
+          {loadState === "error" ? (
+            <div className="load-error" role="alert">
+              <strong>教材データを読み込めませんでした</strong>
+              <p>通信状態を確認して、もう一度お試しください。</p>
+              <button onClick={() => void retryLoad()} type="button">
+                再読み込み
+              </button>
+            </div>
+          ) : loadState === "loading" || !data ? (
             <div className="loading-grid" role="status">
               <span />
               <span />
@@ -457,15 +583,25 @@ export function LibraryApp() {
         <footer className="site-footer">
           <span>学びの書庫</span>
           <p>
-            教材目録：EbookFoundation / free-programming-books（CC BY 4.0）
+            教材目録：EbookFoundation / free-programming-books。カテゴリ表示を
+            本サイト向けに再構成しています。
           </p>
-          <a
-            href="https://github.com/EbookFoundation/free-programming-books/blob/main/books/free-programming-books-ja.md"
-            rel="noreferrer"
-            target="_blank"
-          >
-            出典を見る ↗
-          </a>
+          <div>
+            <a
+              href="https://github.com/EbookFoundation/free-programming-books/blob/main/books/free-programming-books-ja.md"
+              rel="noreferrer"
+              target="_blank"
+            >
+              出典 ↗
+            </a>
+            <a
+              href="https://creativecommons.org/licenses/by/4.0/"
+              rel="noreferrer"
+              target="_blank"
+            >
+              CC BY 4.0 ↗
+            </a>
+          </div>
         </footer>
       </main>
 
@@ -476,12 +612,13 @@ export function LibraryApp() {
           className="reader-backdrop"
           role="dialog"
         >
-          <div className="reader">
+          <div className="reader" ref={readerRef}>
             <header className="reader-header">
               <button
                 aria-label="リーダーを閉じる"
                 className="reader-close"
                 onClick={() => setSelectedEssay(null)}
+                ref={readerCloseRef}
                 type="button"
               >
                 ×
@@ -532,10 +669,20 @@ export function LibraryApp() {
               </article>
             </div>
             <nav className="reader-nav" aria-label="前後のエッセイ">
-              <button onClick={() => moveEssay(-1)} type="button">
+              <button
+                disabled={selectedIndex <= 0}
+                onClick={() => moveEssay(-1)}
+                type="button"
+              >
                 ← 前のエッセイ
               </button>
-              <button onClick={() => moveEssay(1)} type="button">
+              <button
+                disabled={
+                  selectedIndex < 0 || selectedIndex >= selectedSeries.length - 1
+                }
+                onClick={() => moveEssay(1)}
+                type="button"
+              >
                 次のエッセイ →
               </button>
             </nav>

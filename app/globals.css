@@ -777,6 +777,35 @@ a {
   text-align: center;
 }
 
+.load-error {
+  background: #f6e7df;
+  border-left: 4px solid var(--orange);
+  color: #745545;
+  padding: 28px;
+  text-align: center;
+}
+
+.load-error strong {
+  color: var(--ink);
+  font-family: "Yu Mincho", serif;
+}
+
+.load-error p {
+  font-size: 11px;
+}
+
+.load-error button {
+  background: var(--navy);
+  border: 0;
+  border-radius: 4px;
+  color: white;
+  cursor: pointer;
+  font-size: 10px;
+  font-weight: 800;
+  margin-top: 8px;
+  padding: 10px 16px;
+}
+
 .empty-state strong {
   color: var(--ink);
   font-family: "Yu Mincho", serif;
@@ -828,6 +857,11 @@ a {
 .site-footer a {
   font-size: 8px;
   font-weight: 800;
+}
+
+.site-footer > div {
+  display: flex;
+  gap: 16px;
 }
 
 .reader-backdrop {
@@ -1018,6 +1052,11 @@ a {
   font-size: 10px;
   font-weight: 800;
   padding: 5px;
+}
+
+.reader-nav button:disabled {
+  cursor: not-allowed;
+  opacity: 0.32;
 }
 
 @media (max-width: 1080px) {

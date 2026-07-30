@@ -1,16 +1,17 @@
 import assert from "node:assert/strict";
 import { access, readFile } from "node:fs/promises";
 import test from "node:test";
+import { sanitizeEssayHtml } from "../scripts/sanitize-essay.mjs";
 
 const root = new URL("../", import.meta.url);
 
-async function render() {
+async function requestSite(pathname = "/") {
   const workerUrl = new URL("../dist/server/index.js", import.meta.url);
   workerUrl.searchParams.set("test", `${process.pid}-${Date.now()}`);
   const { default: worker } = await import(workerUrl.href);
 
   return worker.fetch(
-    new Request("http://localhost/", {
+    new Request(`http://localhost${pathname}`, {
       headers: {
         accept: "text/html",
         host: "localhost",
@@ -18,7 +19,18 @@ async function render() {
     }),
     {
       ASSETS: {
-        fetch: async () => new Response("Not found", { status: 404 }),
+        fetch: async (request) => {
+          const assetPath = new URL(request.url).pathname;
+          if (assetPath === "/library-data.json") {
+            const body = await readFile(
+              new URL("../public/library-data.json", import.meta.url),
+            );
+            return new Response(body, {
+              headers: { "content-type": "application/json" },
+            });
+          }
+          return new Response("Not found", { status: 404 });
+        },
       },
     },
     {
@@ -29,7 +41,7 @@ async function render() {
 }
 
 test("server-renders the finished learning library", async () => {
-  const response = await render();
+  const response = await requestSite();
   assert.equal(response.status, 200);
   assert.match(response.headers.get("content-type") ?? "", /^text\/html\b/i);
 
@@ -54,6 +66,45 @@ test("ships a complete and attributed content snapshot", async () => {
   assert.ok(data.essays.every((essay) => essay.body.length > 0));
   assert.ok(data.essays.every((essay) => essay.license === "CC BY 3.0 US"));
   assert.ok(data.books.every((book) => book.url.startsWith("http")));
+  assert.equal(new Set(data.books.map((book) => book.url)).size, 291);
+  assert.equal(new Set(data.essays.map((essay) => essay.url)).size, 323);
+  assert.ok(
+    data.essays.every(
+      (essay) =>
+        !/<(?:script|iframe|object|embed)\b/i.test(essay.body) &&
+        !/\son\w+\s*=/i.test(essay.body) &&
+        !/(?:href|src)\s*=\s*["']?\s*(?:javascript|data):/i.test(essay.body),
+    ),
+  );
+});
+
+test("serves the complete data asset through the production worker", async () => {
+  const response = await requestSite("/library-data.json");
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-type") ?? "", /application\/json/);
+  const data = await response.json();
+  assert.equal(data.stats.total, 614);
+});
+
+test("sanitizer blocks executable markup and unsafe URL schemes", () => {
+  const clean = sanitizeEssayHtml(
+    `
+      <p onclick='alert(1)'>safe text</p>
+      <img src=x onerror=alert(2)>
+      <a href="javascript:alert(3)">bad link</a>
+      <a href="/chapter-two">relative link</a>
+      <iframe src="https://evil.example"></iframe>
+      <script>alert(4)</script>
+      <svg onload="alert(5)"><circle /></svg>
+    `,
+    "https://example.com/book/chapter-one",
+  );
+
+  assert.doesNotMatch(clean, /\son\w+\s*=/i);
+  assert.doesNotMatch(clean, /javascript:|<script|<iframe|<svg/i);
+  assert.doesNotMatch(clean, /src="x"/i);
+  assert.match(clean, /href="https:\/\/example\.com\/chapter-two"/i);
+  assert.match(clean, /rel="noopener noreferrer"/i);
 });
 
 test("removes all starter-only assets and dependencies", async () => {

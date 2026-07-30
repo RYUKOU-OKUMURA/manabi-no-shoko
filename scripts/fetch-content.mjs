@@ -1,4 +1,5 @@
 import { mkdir, writeFile } from "node:fs/promises";
+import { sanitizeEssayHtml } from "./sanitize-essay.mjs";
 
 const ROOT = new URL("../", import.meta.url);
 const OUTPUT = new URL("public/library-data.json", ROOT);
@@ -123,20 +124,6 @@ function parseBooks(markdown) {
   return books;
 }
 
-function absolutizeArticleHtml(html, pageUrl) {
-  return html
-    .replace(/<(script|style|iframe|form)\b[\s\S]*?<\/\1>/gi, "")
-    .replace(/\son\w+="[^"]*"/gi, "")
-    .replace(/\shref="([^"]+)"/gi, (_, href) => {
-      const absolute = new URL(href, pageUrl).href;
-      return ` href="${absolute}" target="_blank" rel="noreferrer"`;
-    })
-    .replace(/\ssrc="([^"]+)"/gi, (_, src) => {
-      const absolute = new URL(src, pageUrl).href;
-      return ` src="${absolute}"`;
-    });
-}
-
 function parseEssay(html, pageUrl, series, order) {
   const article = html.match(/<article[^>]*>([\s\S]*?)<\/article>/i)?.[1] ?? "";
   const titleHtml = article.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i)?.[1] ?? "";
@@ -144,7 +131,7 @@ function parseEssay(html, pageUrl, series, order) {
     article.match(/<div class="author"[^>]*>([\s\S]*?)<\/div>/i)?.[1] ?? "";
   const title = stripTags(titleHtml).replace(/^【\d+】\s*/, "");
   const author = stripTags(authorHtml);
-  const body = absolutizeArticleHtml(
+  const body = sanitizeEssayHtml(
     article
       .replace(/<h1[^>]*>[\s\S]*?<\/h1>/i, "")
       .replace(/<div class="author"[^>]*>[\s\S]*?<\/div>/i, ""),
