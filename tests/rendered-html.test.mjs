@@ -86,6 +86,31 @@ test("serves the complete data asset through the production worker", async () =>
   assert.equal(data.stats.total, 614);
 });
 
+test("protects cloud study data behind ChatGPT identity", async () => {
+  const response = await requestSite("/api/study");
+  assert.equal(response.status, 401);
+  const payload = await response.json();
+  assert.match(payload.error, /ログイン/);
+  assert.equal(payload.signInPath, "/signin-with-chatgpt?return_to=%2F");
+});
+
+test("ships D1 migrations for synchronized study data", async () => {
+  const [hosting, migration, client] = await Promise.all([
+    readFile(new URL("../.openai/hosting.json", import.meta.url), "utf8"),
+    readFile(
+      new URL("../drizzle/0000_colossal_nomad.sql", import.meta.url),
+      "utf8",
+    ),
+    readFile(new URL("../app/LibraryApp.tsx", import.meta.url), "utf8"),
+  ]);
+  assert.equal(JSON.parse(hosting).d1, "DB");
+  assert.match(migration, /CREATE TABLE `study_states`/);
+  assert.match(migration, /CREATE TABLE `study_notes`/);
+  assert.match(migration, /CREATE TABLE `ai_questions`/);
+  assert.match(client, /メモを残す/);
+  assert.match(client, /AIに聞くリストへ追加/);
+});
+
 test("sanitizer blocks executable markup and unsafe URL schemes", () => {
   const clean = sanitizeEssayHtml(
     `

@@ -170,17 +170,22 @@ a {
   text-align: center;
 }
 
-.sidebar-note {
-  align-items: flex-start;
+.study-hub-button {
+  align-items: center;
+  background: rgba(255, 255, 255, 0.06);
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 8px;
+  color: white;
+  cursor: pointer;
   display: flex;
   gap: 9px;
   margin-top: auto;
   padding: 12px;
+  text-align: left;
+  width: 100%;
 }
 
-.sidebar-note > span {
+.study-hub-button > span:first-child {
   align-items: center;
   border: 1px solid rgba(255, 255, 255, 0.4);
   border-radius: 50%;
@@ -193,11 +198,25 @@ a {
   width: 18px;
 }
 
-.sidebar-note p {
-  color: rgba(255, 255, 255, 0.64);
+.study-hub-button > span:nth-child(2) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.study-hub-button strong {
   font-size: 10px;
-  line-height: 1.7;
-  margin: 0;
+}
+
+.study-hub-button small {
+  color: rgba(255, 255, 255, 0.64);
+  font-size: 7px;
+}
+
+.study-hub-button > b {
+  color: rgba(255, 255, 255, 0.46);
+  font-size: 12px;
 }
 
 .sidebar-credit {
@@ -271,10 +290,38 @@ a {
 
 .topbar-status {
   align-items: center;
+  background: transparent;
+  border: 0;
   color: #6c7c86;
+  cursor: pointer;
   display: flex;
   font-size: 10px;
   gap: 8px;
+  padding: 8px;
+}
+
+.topbar-status.sync-saving .status-dot,
+.topbar-status.sync-loading .status-dot {
+  animation: syncPulse 900ms infinite alternate;
+  background: #d99539;
+  border-color: rgba(217, 149, 57, 0.18);
+}
+
+.topbar-status.sync-error,
+.topbar-status.sync-signed-out {
+  color: #a34f34;
+}
+
+.topbar-status.sync-error .status-dot,
+.topbar-status.sync-signed-out .status-dot {
+  background: var(--orange);
+  border-color: rgba(224, 106, 60, 0.18);
+}
+
+@keyframes syncPulse {
+  to {
+    opacity: 0.35;
+  }
 }
 
 .status-dot {
@@ -738,18 +785,42 @@ a {
   width: 100%;
 }
 
+.card-study-actions {
+  align-items: center;
+  display: flex;
+  gap: 7px;
+  margin-top: 11px;
+}
+
+.card-study-actions button {
+  background: #edf0ef;
+  border: 0;
+  border-radius: 3px;
+  color: #61747e;
+  cursor: pointer;
+  font-size: 8px;
+  font-weight: 800;
+  padding: 6px 8px;
+}
+
+.card-study-actions button:last-child {
+  background: #e7ebf1;
+  color: #48647a;
+}
+
 .progress-chip {
   background: #e9edf0;
   border: 0;
   border-radius: 99px;
-  bottom: 13px;
+  bottom: auto;
   color: #657783;
   cursor: pointer;
   font-size: 7px;
   font-weight: 800;
   padding: 4px 7px;
   position: absolute;
-  right: 20px;
+  right: 50px;
+  top: 17px;
 }
 
 .progress-chip.done {
@@ -940,6 +1011,22 @@ a {
   border-color: #4b9272;
 }
 
+.reader-tools {
+  display: flex;
+  gap: 6px;
+}
+
+.reader-tools button {
+  background: rgba(255, 255, 255, 0.1);
+  border: 0;
+  border-radius: 3px;
+  color: white;
+  cursor: pointer;
+  font-size: 8px;
+  font-weight: 800;
+  padding: 7px 9px;
+}
+
 .reader-scroll {
   overflow-y: auto;
 }
@@ -1016,6 +1103,43 @@ a {
   padding: 15px;
 }
 
+.selection-toolbar {
+  align-items: center;
+  background: var(--navy);
+  border-left: 4px solid var(--orange);
+  border-radius: 4px;
+  box-shadow: 0 12px 30px rgba(13, 54, 88, 0.2);
+  color: white;
+  display: flex;
+  gap: 8px;
+  margin: 26px 0 34px;
+  padding: 12px 14px;
+  position: sticky;
+  bottom: 16px;
+  z-index: 3;
+}
+
+.selection-toolbar p {
+  color: rgba(255, 255, 255, 0.72);
+  flex: 1;
+  font-family: "Yu Mincho", serif;
+  font-size: 9px;
+  line-height: 1.5;
+  margin: 0;
+}
+
+.selection-toolbar button {
+  background: rgba(255, 255, 255, 0.12);
+  border: 0;
+  border-radius: 3px;
+  color: white;
+  cursor: pointer;
+  flex: 0 0 auto;
+  font-size: 8px;
+  font-weight: 800;
+  padding: 7px 8px;
+}
+
 .attribution {
   background: #e8ede7;
   border-left: 4px solid #4b9272;
@@ -1057,6 +1181,327 @@ a {
 .reader-nav button:disabled {
   cursor: not-allowed;
   opacity: 0.32;
+}
+
+.study-hub-backdrop,
+.composer-backdrop {
+  background: rgba(7, 24, 37, 0.65);
+  inset: 0;
+  position: fixed;
+  z-index: 180;
+}
+
+.study-hub {
+  background: #f7f3eb;
+  box-shadow: -18px 0 50px rgba(0, 0, 0, 0.24);
+  display: grid;
+  grid-template-rows: auto auto 1fr auto;
+  height: 100%;
+  margin-left: auto;
+  max-width: 520px;
+  width: min(92vw, 520px);
+}
+
+.study-hub > header,
+.study-composer > header {
+  align-items: center;
+  background: var(--navy);
+  color: white;
+  display: flex;
+  justify-content: space-between;
+  padding: 21px 24px;
+}
+
+.study-hub > header small,
+.study-composer > header small {
+  color: rgba(255, 255, 255, 0.5);
+  font-size: 7px;
+  font-weight: 800;
+  letter-spacing: 0.15em;
+}
+
+.study-hub > header h2,
+.study-composer > header h2 {
+  font-family: "Yu Mincho", serif;
+  font-size: 20px;
+  margin: 4px 0 0;
+}
+
+.study-hub > header button,
+.study-composer > header button {
+  background: rgba(255, 255, 255, 0.1);
+  border: 0;
+  border-radius: 50%;
+  color: white;
+  cursor: pointer;
+  font-size: 20px;
+  height: 34px;
+  width: 34px;
+}
+
+.study-tabs {
+  border-bottom: 1px solid var(--line);
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 0 24px;
+}
+
+.study-tabs button {
+  background: transparent;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  color: #778690;
+  cursor: pointer;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 15px 6px 12px;
+}
+
+.study-tabs button.active {
+  border-bottom-color: var(--orange);
+  color: var(--navy);
+}
+
+.study-tabs span {
+  background: #e3e7e7;
+  border-radius: 99px;
+  font-size: 7px;
+  margin-left: 4px;
+  padding: 3px 5px;
+}
+
+.study-list {
+  overflow-y: auto;
+  padding: 19px 24px 36px;
+}
+
+.study-entry {
+  background: white;
+  border: 1px solid var(--line);
+  border-left: 3px solid #4b9272;
+  margin-bottom: 11px;
+  padding: 16px;
+}
+
+.question-entry {
+  border-left-color: #4b6f8d;
+}
+
+.study-entry-resource {
+  color: #70818d;
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  margin: 0 0 8px;
+}
+
+.study-entry blockquote {
+  border-left: 2px solid #d8dedb;
+  color: #74828a;
+  display: -webkit-box;
+  font-family: "Yu Mincho", serif;
+  font-size: 9px;
+  line-height: 1.7;
+  margin: 8px 0 12px;
+  overflow: hidden;
+  padding-left: 10px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.study-entry-body {
+  color: #314c5f;
+  font-size: 11px;
+  line-height: 1.8;
+  margin: 0 0 14px;
+  white-space: pre-wrap;
+}
+
+.study-entry footer {
+  align-items: center;
+  border-top: 1px solid var(--line);
+  display: flex;
+  gap: 9px;
+  padding-top: 10px;
+}
+
+.study-entry time {
+  color: #98a2a8;
+  flex: 1;
+  font-size: 7px;
+}
+
+.study-entry footer button {
+  background: transparent;
+  border: 0;
+  color: #627887;
+  cursor: pointer;
+  font-size: 8px;
+  font-weight: 800;
+}
+
+.question-status {
+  background: #e6ebf0;
+  border-radius: 99px;
+  color: #4c6c84;
+  display: inline-block;
+  font-size: 7px;
+  font-weight: 900;
+  margin-bottom: 8px;
+  padding: 4px 7px;
+}
+
+.ai-answer {
+  background: #edf1ef;
+  color: #496557;
+  font-size: 10px;
+  line-height: 1.75;
+  margin-bottom: 13px;
+  padding: 12px;
+}
+
+.study-empty {
+  color: #7a8992;
+  padding: 70px 20px;
+  text-align: center;
+}
+
+.study-empty strong {
+  color: var(--ink);
+  font-family: "Yu Mincho", serif;
+  font-size: 15px;
+}
+
+.study-empty p {
+  font-size: 9px;
+  line-height: 1.7;
+}
+
+.ai-queue-notice {
+  background: #e9edf1;
+  border-top: 1px solid var(--line);
+  color: #5a6f7f;
+  padding: 14px 24px;
+}
+
+.ai-queue-notice strong {
+  font-size: 9px;
+}
+
+.ai-queue-notice p {
+  font-size: 8px;
+  line-height: 1.6;
+  margin: 4px 0 0;
+}
+
+.composer-backdrop {
+  align-items: center;
+  display: flex;
+  justify-content: center;
+  padding: 24px;
+  z-index: 220;
+}
+
+.study-composer {
+  background: #f7f3eb;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.32);
+  max-width: 590px;
+  width: 100%;
+}
+
+.composer-resource {
+  color: #657987;
+  font-size: 9px;
+  font-weight: 800;
+  margin: 19px 24px 8px;
+}
+
+.study-composer blockquote {
+  background: #ece9e1;
+  border-left: 3px solid var(--orange);
+  color: #61717b;
+  font-family: "Yu Mincho", serif;
+  font-size: 10px;
+  line-height: 1.75;
+  margin: 10px 24px 17px;
+  max-height: 120px;
+  overflow-y: auto;
+  padding: 12px 14px;
+}
+
+.study-composer label {
+  color: var(--ink);
+  display: block;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 8px 24px 0;
+}
+
+.study-composer textarea {
+  background: white;
+  border: 1px solid var(--line);
+  color: var(--ink);
+  display: block;
+  font-size: 12px;
+  line-height: 1.7;
+  margin-top: 8px;
+  outline: 0;
+  padding: 13px;
+  resize: vertical;
+  width: 100%;
+}
+
+.study-composer textarea:focus {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px rgba(24, 91, 143, 0.09);
+}
+
+.composer-error,
+.composer-hint {
+  font-size: 8px;
+  line-height: 1.6;
+  margin: 10px 24px 0;
+}
+
+.composer-error {
+  color: #aa4f36;
+}
+
+.composer-hint {
+  color: #76868f;
+}
+
+.study-composer > footer {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  padding: 20px 24px 24px;
+}
+
+.study-composer > footer button {
+  border-radius: 3px;
+  cursor: pointer;
+  font-size: 9px;
+  font-weight: 800;
+  padding: 10px 14px;
+}
+
+.secondary-button {
+  background: transparent;
+  border: 1px solid var(--line);
+  color: #657681;
+}
+
+.save-button {
+  background: var(--navy);
+  border: 1px solid var(--navy);
+  color: white;
+}
+
+.save-button:disabled {
+  cursor: wait;
+  opacity: 0.55;
 }
 
 @media (max-width: 1080px) {
@@ -1101,7 +1546,7 @@ a {
   }
 
   .brand,
-  .sidebar-note,
+  .study-hub-button,
   .sidebar-credit,
   .nav-label {
     display: none;
@@ -1141,12 +1586,16 @@ a {
   }
 
   .search-box {
-    width: 100%;
+    width: calc(100% - 42px);
   }
 
-  .search-box kbd,
-  .topbar-status {
+  .search-box kbd {
     display: none;
+  }
+
+  .topbar-status {
+    font-size: 0;
+    padding: 8px 3px 8px 10px;
   }
 
   .hero {
@@ -1225,7 +1674,42 @@ a {
   }
 
   .reader-header {
+    flex-wrap: wrap;
     padding: 11px 12px;
+  }
+
+  .reader-tools {
+    margin-left: auto;
+    order: 3;
+  }
+
+  .reader-done {
+    font-size: 0;
+    padding: 9px;
+  }
+
+  .reader-done::after {
+    content: "✓";
+    font-size: 11px;
+  }
+
+  .selection-toolbar {
+    align-items: stretch;
+    flex-wrap: wrap;
+  }
+
+  .selection-toolbar p {
+    flex-basis: 100%;
+  }
+
+  .composer-backdrop {
+    align-items: flex-end;
+    padding: 0;
+  }
+
+  .study-composer {
+    max-height: 92vh;
+    overflow-y: auto;
   }
 }
 

@@ -1,8 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  type AiQuestion,
+  type StudyNote,
+  useCloudStudy,
+} from "./useCloudStudy";
 
-type ProgressState = "reading" | "done";
 type LoadState = "loading" | "ready" | "error";
 
 type ExternalResource = {
@@ -44,6 +48,17 @@ type LibraryData = {
   essays: Essay[];
 };
 
+type ResourceItem = ExternalResource | Essay;
+
+type ComposerState = {
+  kind: "note" | "question";
+  resourceId: string;
+  resourceTitle: string;
+  quote: string;
+  existingId?: string;
+  initialText?: string;
+};
+
 const filters = [
   { id: "all", label: "すべて", icon: "⌂" },
   { id: "external", label: "プログラミング教材", icon: "↗" },
@@ -81,36 +96,6 @@ const seriesCards = [
   },
 ];
 
-function readStoredProgress(): Record<string, ProgressState> {
-  try {
-    const value = localStorage.getItem("learning-library-progress");
-    if (!value) return {};
-    const parsed: unknown = JSON.parse(value);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    return Object.fromEntries(
-      Object.entries(parsed).filter(
-        (entry): entry is [string, ProgressState] =>
-          entry[1] === "reading" || entry[1] === "done",
-      ),
-    );
-  } catch {
-    return {};
-  }
-}
-
-function readStoredFavorites(): string[] {
-  try {
-    const value = localStorage.getItem("learning-library-favorites");
-    if (!value) return [];
-    const parsed: unknown = JSON.parse(value);
-    return Array.isArray(parsed)
-      ? [...new Set(parsed.filter((item): item is string => typeof item === "string"))]
-      : [];
-  } catch {
-    return [];
-  }
-}
-
 async function requestLibraryData(): Promise<LibraryData> {
   const response = await fetch("/library-data.json");
   if (!response.ok) throw new Error(`Library data returned ${response.status}`);
@@ -131,26 +116,281 @@ async function requestLibraryData(): Promise<LibraryData> {
   return payload as LibraryData;
 }
 
+function StudyComposer({
+  composer,
+  onClose,
+  onSave,
+}: {
+  composer: ComposerState;
+  onClose: () => void;
+  onSave: (text: string) => Promise<void>;
+}) {
+  const [value, setValue] = useState(composer.initialText ?? "");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const isNote = composer.kind === "note";
+
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const normalized = value.trim();
+    if (!normalized) {
+      setError(isNote ? "メモを入力してください。" : "質問を入力してください。");
+      return;
+    }
+    setSaving(true);
+    setError("");
+    try {
+      await onSave(normalized);
+    } catch {
+      setError("保存できませんでした。もう一度お試しください。");
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div
+      aria-label={isNote ? "メモを書く" : "AIに聞く質問を追加"}
+      aria-modal="true"
+      className="composer-backdrop"
+      role="dialog"
+    >
+      <form className="study-composer" onSubmit={(event) => void submit(event)}>
+        <header>
+          <div>
+            <small>{isNote ? "PERSONAL NOTE" : "ASK AI — QUEUE"}</small>
+            <h2>{isNote ? "メモを残す" : "AIに聞くリストへ追加"}</h2>
+          </div>
+          <button aria-label="閉じる" onClick={onClose} type="button">
+            ×
+          </button>
+        </header>
+        <p className="composer-resource">{composer.resourceTitle}</p>
+        {composer.quote && (
+          <blockquote>
+            {composer.quote.length > 420
+              ? `${composer.quote.slice(0, 420)}…`
+              : composer.quote}
+          </blockquote>
+        )}
+        <label>
+          {isNote ? "自分の言葉で残す" : "何を解説してほしい？"}
+          <textarea
+            autoFocus
+            maxLength={isNote ? 10_000 : 5_000}
+            onChange={(event) => setValue(event.target.value)}
+            placeholder={
+              isNote
+                ? "気づき、要約、後で試したいこと…"
+                : "例：初心者向けに具体例つきで説明して"
+            }
+            rows={7}
+            value={value}
+          />
+        </label>
+        {error && <p className="composer-error">{error}</p>}
+        {!isNote && (
+          <p className="composer-hint">
+            今回は質問キューへ同期保存します。AI回答の生成はまだ行いません。
+          </p>
+        )}
+        <footer>
+          <button className="secondary-button" onClick={onClose} type="button">
+            キャンセル
+          </button>
+          <button className="save-button" disabled={saving} type="submit">
+            {saving ? "保存中…" : isNote ? "メモを保存" : "質問を追加"}
+          </button>
+        </footer>
+      </form>
+    </div>
+  );
+}
+
+function StudyHub({
+  notes,
+  questions,
+  initialTab,
+  onClose,
+  onEditNote,
+  onDeleteNote,
+  onDeleteQuestion,
+  onUpdateQuestion,
+}: {
+  notes: StudyNote[];
+  questions: AiQuestion[];
+  initialTab: "notes" | "questions";
+  onClose: () => void;
+  onEditNote: (note: StudyNote) => void;
+  onDeleteNote: (id: string) => Promise<void>;
+  onDeleteQuestion: (id: string) => Promise<void>;
+  onUpdateQuestion: (
+    id: string,
+    status: AiQuestion["status"],
+  ) => Promise<void>;
+}) {
+  const [tab, setTab] = useState(initialTab);
+
+  return (
+    <div
+      aria-label="学習ノート"
+      aria-modal="true"
+      className="study-hub-backdrop"
+      role="dialog"
+    >
+      <aside className="study-hub">
+        <header>
+          <div>
+            <small>MY STUDY DESK</small>
+            <h2>学習ノート</h2>
+          </div>
+          <button aria-label="閉じる" onClick={onClose} type="button">
+            ×
+          </button>
+        </header>
+        <div className="study-tabs" role="tablist">
+          <button
+            aria-selected={tab === "notes"}
+            className={tab === "notes" ? "active" : ""}
+            onClick={() => setTab("notes")}
+            role="tab"
+            type="button"
+          >
+            メモ <span>{notes.length}</span>
+          </button>
+          <button
+            aria-selected={tab === "questions"}
+            className={tab === "questions" ? "active" : ""}
+            onClick={() => setTab("questions")}
+            role="tab"
+            type="button"
+          >
+            AIに聞く <span>{questions.length}</span>
+          </button>
+        </div>
+
+        <div className="study-list">
+          {tab === "notes" ? (
+            notes.length > 0 ? (
+              notes.map((note) => (
+                <article className="study-entry" key={note.id}>
+                  <p className="study-entry-resource">{note.resourceTitle}</p>
+                  {note.quote && <blockquote>{note.quote}</blockquote>}
+                  <p className="study-entry-body">{note.body}</p>
+                  <footer>
+                    <time>{new Date(note.updatedAt).toLocaleDateString("ja-JP")}</time>
+                    <button onClick={() => onEditNote(note)} type="button">
+                      編集
+                    </button>
+                    <button
+                      onClick={() => void onDeleteNote(note.id)}
+                      type="button"
+                    >
+                      削除
+                    </button>
+                  </footer>
+                </article>
+              ))
+            ) : (
+              <div className="study-empty">
+                <strong>まだメモはありません</strong>
+                <p>教材カードや本文の選択箇所から追加できます。</p>
+              </div>
+            )
+          ) : questions.length > 0 ? (
+            questions.map((question) => (
+              <article className="study-entry question-entry" key={question.id}>
+                <div className="question-status">
+                  {question.status === "understood"
+                    ? "✓ 理解できた"
+                    : question.status === "explained"
+                      ? "解説済み"
+                      : "質問待ち"}
+                </div>
+                <p className="study-entry-resource">{question.resourceTitle}</p>
+                {question.quote && <blockquote>{question.quote}</blockquote>}
+                <p className="study-entry-body">{question.question}</p>
+                {question.answer && (
+                  <div className="ai-answer">{question.answer}</div>
+                )}
+                <footer>
+                  <time>
+                    {new Date(question.updatedAt).toLocaleDateString("ja-JP")}
+                  </time>
+                  {question.status !== "understood" && (
+                    <button
+                      onClick={() =>
+                        void onUpdateQuestion(question.id, "understood")
+                      }
+                      type="button"
+                    >
+                      理解できた
+                    </button>
+                  )}
+                  <button
+                    onClick={() => void onDeleteQuestion(question.id)}
+                    type="button"
+                  >
+                    削除
+                  </button>
+                </footer>
+              </article>
+            ))
+          ) : (
+            <div className="study-empty">
+              <strong>質問キューは空です</strong>
+              <p>分からない箇所を選び、「AIに聞く」へ追加できます。</p>
+            </div>
+          )}
+        </div>
+
+        {tab === "questions" && (
+          <div className="ai-queue-notice">
+            <strong>現在は質問の収集モード</strong>
+            <p>
+              AI回答生成を接続すると、この一覧から順番に解説を作れるようになります。
+            </p>
+          </div>
+        )}
+      </aside>
+    </div>
+  );
+}
+
 export function LibraryApp() {
   const [data, setData] = useState<LibraryData | null>(null);
   const [loadState, setLoadState] = useState<LoadState>("loading");
   const [query, setQuery] = useState("");
   const [activeFilter, setActiveFilter] = useState("all");
   const [selectedEssay, setSelectedEssay] = useState<Essay | null>(null);
-  const [progress, setProgress] = useState<Record<string, ProgressState>>({});
-  const [favorites, setFavorites] = useState<string[]>([]);
   const [visibleCount, setVisibleCount] = useState(48);
+  const [studyHubOpen, setStudyHubOpen] = useState(false);
+  const [studyHubTab, setStudyHubTab] = useState<"notes" | "questions">("notes");
+  const [composer, setComposer] = useState<ComposerState | null>(null);
+  const [selectedText, setSelectedText] = useState("");
   const searchInputRef = useRef<HTMLInputElement>(null);
   const readerRef = useRef<HTMLDivElement>(null);
   const readerCloseRef = useRef<HTMLButtonElement>(null);
+  const essayBodyRef = useRef<HTMLDivElement>(null);
+  const {
+    progress,
+    favorites,
+    notes,
+    questions,
+    syncStatus,
+    syncMessage,
+    retrySync,
+    setProgressState,
+    toggleFavorite,
+    createNote,
+    updateNote,
+    deleteNote,
+    createQuestion,
+    updateQuestionStatus,
+    deleteQuestion,
+  } = useCloudStudy();
 
   useEffect(() => {
     let cancelled = false;
-    queueMicrotask(() => {
-      if (cancelled) return;
-      setProgress(readStoredProgress());
-      setFavorites(readStoredFavorites());
-    });
     void requestLibraryData()
       .then((payload) => {
         if (cancelled) return;
@@ -168,7 +408,11 @@ export function LibraryApp() {
 
   useEffect(() => {
     const handleGlobalKeys = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setSelectedEssay(null);
+      if (event.key === "Escape") {
+        setComposer(null);
+        setStudyHubOpen(false);
+        setSelectedEssay(null);
+      }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
         searchInputRef.current?.focus();
@@ -233,23 +477,10 @@ export function LibraryApp() {
     });
   }, [activeFilter, allItems, favorites, progress, query]);
 
-  const persistProgress = (id: string, state: ProgressState) => {
-    const next = { ...progress, [id]: state };
-    setProgress(next);
-    localStorage.setItem("learning-library-progress", JSON.stringify(next));
-  };
-
-  const toggleFavorite = (id: string) => {
-    const next = favorites.includes(id)
-      ? favorites.filter((favoriteId) => favoriteId !== id)
-      : [...favorites, id];
-    setFavorites(next);
-    localStorage.setItem("learning-library-favorites", JSON.stringify(next));
-  };
-
   const openEssay = (essay: Essay) => {
     setSelectedEssay(essay);
-    if (!progress[essay.id]) persistProgress(essay.id, "reading");
+    setSelectedText("");
+    if (!progress[essay.id]) setProgressState(essay.id, "reading");
   };
 
   const moveEssay = (direction: -1 | 1) => {
@@ -273,6 +504,88 @@ export function LibraryApp() {
     });
   };
 
+  const openComposer = (
+    kind: ComposerState["kind"],
+    item: ResourceItem,
+    quote = "",
+  ) => {
+    setComposer({
+      kind,
+      resourceId: item.id,
+      resourceTitle: item.title,
+      quote,
+    });
+  };
+
+  const captureSelection = () => {
+    const selection = window.getSelection();
+    const value = selection?.toString().trim() ?? "";
+    if (!value || !essayBodyRef.current || !selection?.anchorNode) {
+      setSelectedText("");
+      return;
+    }
+    if (!essayBodyRef.current.contains(selection.anchorNode)) {
+      setSelectedText("");
+      return;
+    }
+    setSelectedText(value.slice(0, 5_000));
+  };
+
+  const openStudyHub = (tab: "notes" | "questions") => {
+    setStudyHubTab(tab);
+    setStudyHubOpen(true);
+  };
+
+  const handleSyncAction = () => {
+    if (syncStatus === "signed-out") {
+      window.location.href = "/signin-with-chatgpt?return_to=%2F";
+    } else if (syncStatus === "error") {
+      void retrySync();
+    } else {
+      openStudyHub("notes");
+    }
+  };
+
+  const saveComposer = async (value: string) => {
+    if (!composer) return;
+    if (composer.kind === "note") {
+      if (composer.existingId) {
+        await updateNote(composer.existingId, value);
+      } else {
+        await createNote({
+          resourceId: composer.resourceId,
+          resourceTitle: composer.resourceTitle,
+          quote: composer.quote,
+          body: value,
+        });
+      }
+      setStudyHubTab("notes");
+    } else {
+      await createQuestion({
+        resourceId: composer.resourceId,
+        resourceTitle: composer.resourceTitle,
+        quote: composer.quote,
+        question: value,
+      });
+      setStudyHubTab("questions");
+    }
+    setComposer(null);
+    setStudyHubOpen(true);
+    setSelectedText("");
+  };
+
+  const editNote = (note: StudyNote) => {
+    setStudyHubOpen(false);
+    setComposer({
+      kind: "note",
+      resourceId: note.resourceId,
+      resourceTitle: note.resourceTitle,
+      quote: note.quote,
+      existingId: note.id,
+      initialText: note.body,
+    });
+  };
+
   const retryLoad = async () => {
     setLoadState("loading");
     try {
@@ -290,6 +603,13 @@ export function LibraryApp() {
   const selectedIndex = selectedEssay
     ? selectedSeries.findIndex((essay) => essay.id === selectedEssay.id)
     : -1;
+  const syncLabel = {
+    loading: "同期中",
+    saving: "保存中",
+    synced: "同期済み",
+    error: "再同期",
+    "signed-out": "ログイン",
+  }[syncStatus];
 
   return (
     <div className="app-shell">
@@ -320,12 +640,20 @@ export function LibraryApp() {
           ))}
         </nav>
 
-        <div className="sidebar-note">
-          <span>i</span>
-          <p>
-            全文収録のエッセイは、このサイトの中でそのまま読めます。
-          </p>
-        </div>
+        <button
+          className="study-hub-button"
+          onClick={() => openStudyHub("notes")}
+          type="button"
+        >
+          <span>✎</span>
+          <span>
+            <strong>学習ノート</strong>
+            <small>
+              メモ {notes.length} · AI質問 {questions.length}
+            </small>
+          </span>
+          <b>→</b>
+        </button>
         <p className="sidebar-credit">
           PRIVATE STUDY ARCHIVE
           <br />
@@ -349,10 +677,15 @@ export function LibraryApp() {
             />
             <kbd>⌘ K</kbd>
           </label>
-          <div className="topbar-status">
+          <button
+            className={`topbar-status sync-${syncStatus}`}
+            onClick={handleSyncAction}
+            title={syncMessage || "ChatGPTアカウントで端末間同期"}
+            type="button"
+          >
             <span className="status-dot" />
-            個人用ライブラリ
-          </div>
+            {syncLabel}
+          </button>
         </header>
 
         <section className="hero">
@@ -541,7 +874,7 @@ export function LibraryApp() {
                         <a
                           className="card-action"
                           href={item.url}
-                          onClick={() => persistProgress(item.id, "reading")}
+                          onClick={() => setProgressState(item.id, "reading")}
                           rel="noreferrer"
                           target="_blank"
                         >
@@ -550,11 +883,26 @@ export function LibraryApp() {
                       </>
                     )}
 
+                    <div className="card-study-actions">
+                      <button
+                        onClick={() => openComposer("note", item)}
+                        type="button"
+                      >
+                        ✎ メモ
+                      </button>
+                      <button
+                        onClick={() => openComposer("question", item)}
+                        type="button"
+                      >
+                        ◇ AIに聞く
+                      </button>
+                    </div>
+
                     {progress[item.id] && (
                       <button
                         className={`progress-chip ${progress[item.id]}`}
                         onClick={() =>
-                          persistProgress(
+                          setProgressState(
                             item.id,
                             progress[item.id] === "done" ? "reading" : "done",
                           )
@@ -630,13 +978,31 @@ export function LibraryApp() {
                   {selectedEssay.seriesId === "programmer" ? "107" : "108"}
                 </span>
               </div>
+              <div className="reader-tools">
+                <button
+                  onClick={() =>
+                    openComposer("note", selectedEssay, selectedText)
+                  }
+                  type="button"
+                >
+                  ✎ メモ
+                </button>
+                <button
+                  onClick={() =>
+                    openComposer("question", selectedEssay, selectedText)
+                  }
+                  type="button"
+                >
+                  ◇ AIに聞く
+                </button>
+              </div>
               <button
                 className={
                   progress[selectedEssay.id] === "done"
                     ? "reader-done complete"
                     : "reader-done"
                 }
-                onClick={() => persistProgress(selectedEssay.id, "done")}
+                onClick={() => setProgressState(selectedEssay.id, "done")}
                 type="button"
               >
                 {progress[selectedEssay.id] === "done" ? "✓ 読了済み" : "読了にする"}
@@ -652,7 +1018,36 @@ export function LibraryApp() {
                 <div
                   className="essay-body"
                   dangerouslySetInnerHTML={{ __html: selectedEssay.body }}
+                  onMouseUp={captureSelection}
+                  ref={essayBodyRef}
                 />
+                {selectedText && (
+                  <div className="selection-toolbar">
+                    <p>
+                      「
+                      {selectedText.length > 90
+                        ? `${selectedText.slice(0, 90)}…`
+                        : selectedText}
+                      」
+                    </p>
+                    <button
+                      onClick={() =>
+                        openComposer("note", selectedEssay, selectedText)
+                      }
+                      type="button"
+                    >
+                      ✎ メモ
+                    </button>
+                    <button
+                      onClick={() =>
+                        openComposer("question", selectedEssay, selectedText)
+                      }
+                      type="button"
+                    >
+                      ◇ AIに聞く
+                    </button>
+                  </div>
+                )}
                 <aside className="attribution">
                   <strong>出典・ライセンス</strong>
                   <p>
@@ -688,6 +1083,29 @@ export function LibraryApp() {
             </nav>
           </div>
         </div>
+      )}
+
+      {studyHubOpen && (
+        <StudyHub
+          initialTab={studyHubTab}
+          key={studyHubTab}
+          notes={notes}
+          onClose={() => setStudyHubOpen(false)}
+          onDeleteNote={deleteNote}
+          onDeleteQuestion={deleteQuestion}
+          onEditNote={editNote}
+          onUpdateQuestion={updateQuestionStatus}
+          questions={questions}
+        />
+      )}
+
+      {composer && (
+        <StudyComposer
+          composer={composer}
+          key={`${composer.kind}-${composer.existingId ?? composer.resourceId}-${composer.quote}`}
+          onClose={() => setComposer(null)}
+          onSave={saveComposer}
+        />
       )}
     </div>
   );
